@@ -44,11 +44,13 @@
       <option value="bass">Bassschlüssel</option>
       <option value="both">Beide gemischt</option>
     </select>
-    <select id="range" aria-label="Bereich">
-      <option value="staff">Nur im Notensystem</option>
-      <option value="ledger">Mit Hilfslinien</option>
+    <select id="range" aria-label="Stufe">
+      <option value="0">Stufe 1 – Mitte</option>
+      <option value="1">Stufe 2 – Notensystem</option>
+      <option value="2">Stufe 3 – mit Hilfslinien</option>
     </select>
     <label class="chk"><input type="checkbox" id="sound" checked> Ton</label>
+    <label class="chk"><input type="checkbox" id="help"> Name anzeigen</label>
   </div>
 
   <div class="card">
@@ -73,8 +75,8 @@
 const NAMES = ['C','D','E','F','G','A','H'];
 const SEMI  = [0,2,4,5,7,9,11];
 const CLEFS = {
-  treble: { bottom: 30, glyph: '𝄞', label: 'Violinschlüssel', staff:[30,40], ledger:[28,44] }, // E4–F5 / C4–C6
-  bass:   { bottom: 18, glyph: '𝄢', label: 'Bassschlüssel',   staff:[18,28], ledger:[16,30] }  // G2–A3 / E2–D4
+  treble: { bottom: 30, glyph: '𝄞', label: 'Violinschlüssel', levels:[[32,36],[30,38],[28,40]] }, // G4–D5 / E4–F5 / C4–A5
+  bass:   { bottom: 18, glyph: '𝄢', label: 'Bassschlüssel',   levels:[[20,24],[18,26],[16,28]] }  // B2–F3 / G2–A3 / E2–C4
 };
 const GAP = 16, TOP = 50, BOTTOM = TOP + 4*GAP, X = 190;
 
@@ -111,13 +113,14 @@ function draw(clefKey, d) {
   if (off >= 10) for (let o = 10; o <= off; o += 2) ledgerLine(o);
   svg.appendChild(el('ellipse', { class:'nt', cx:X, cy:y, rx:10, ry:7.5, transform:`rotate(-20 ${X} ${y})` }));
   const up = off < 4;                        // Hals nach oben, wenn unter der Mittellinie
+  if ($('help').checked) svg.appendChild(el('text', { x:X+30, y:y+5, 'font-size':16, 'font-weight':700, style:'fill:var(--accent)' }, NAMES[d % 7]));
   svg.appendChild(el('line', { class:'st nt', x1: up ? X+9 : X-9, x2: up ? X+9 : X-9, y1:y, y2: up ? y-48 : y+48, style:'fill:none;stroke:var(--ink)' }));
 }
 
 function pick() {
   const mode = $('clef').value, rng = $('range').value;
   const clefKey = mode === 'both' ? (Math.random() < .5 ? 'treble' : 'bass') : mode;
-  const [lo, hi] = CLEFS[clefKey][rng];
+  const [lo, hi] = CLEFS[clefKey].levels[+rng];
   let d;
   do { d = lo + Math.floor(Math.random() * (hi - lo + 1)); }
   while (current && d === current.d && clefKey === current.clefKey);
@@ -159,6 +162,10 @@ function answer(n) {
     btns[n].classList.add('right');
     $('staff').setAttribute('class', 'ok');
     $('msg').textContent = '✓ Richtig: ' + NAMES[n];
+    if (st.streak % 10 === 0 && +$('range').value < 2) {
+      $('range').value = +$('range').value + 1;
+      $('msg').textContent = '🎉 Stufe geschafft – weiter zur nächsten!';
+    }
     beep(current.d);
     setTimeout(next, 900);
   } else {
@@ -184,7 +191,7 @@ document.addEventListener('keydown', e => {
   const i = NAMES.indexOf(e.key.toUpperCase());
   if (i >= 0 && !e.ctrlKey && !e.metaKey) answer(i);
 });
-['clef','range'].forEach(id => $(id).onchange = next);
+['clef','range','help'].forEach(id => $(id).onchange = next);
 render(); next();
 </script>
 </body>
