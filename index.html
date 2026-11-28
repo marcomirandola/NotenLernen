@@ -2,7 +2,14 @@
 <html lang="de">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#2f6fed">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Noten">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <title>Noten lernen</title>
 <style>
   :root { --bg:#f6f4ef; --card:#fff; --ink:#1d1d1f; --muted:#6b6b70; --accent:#2f6fed; --ok:#1f9d55; --bad:#d64545; --line:#d9d6cd; }
@@ -10,7 +17,7 @@
     :root { --bg:#18181b; --card:#232328; --ink:#f2f2f4; --muted:#9a9aa2; --accent:#6c9bff; --ok:#3ccf7a; --bad:#ff6b6b; --line:#3a3a42; }
   }
   * { box-sizing:border-box; }
-  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.4 system-ui,sans-serif; display:flex; justify-content:center; padding:16px; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.4 system-ui,sans-serif; display:flex; justify-content:center; padding:max(16px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(16px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left)); }
   main { width:100%; max-width:560px; }
   h1 { font-size:1.4rem; margin:0 0 12px; }
   .card { background:var(--card); border-radius:14px; padding:16px; box-shadow:0 1px 4px rgba(0,0,0,.08); margin-bottom:12px; }
@@ -61,6 +68,11 @@
   <div class="card">
     <div class="keys" id="keys"></div>
     <div class="hint">Tippe auf die Note, um sie nochmal zu hören. Tastatur: C D E F G A H · Deutsche Notennamen (H = B)</div>
+  </div>
+
+  <div class="card">
+    <div class="stats"><span>Deine Schwächen</span><button id="reset" style="border:0;background:none;color:var(--muted);text-decoration:underline;cursor:pointer">zurücksetzen</button></div>
+    <div id="weak" class="hint" style="text-align:left;margin-top:6px"></div>
   </div>
 
   <div class="card stats">
@@ -117,14 +129,33 @@ function draw(clefKey, d) {
   svg.appendChild(el('line', { class:'st nt', x1: up ? X+9 : X-9, x2: up ? X+9 : X-9, y1:y, y2: up ? y-48 : y+48, style:'fill:none;stroke:var(--ink)' }));
 }
 
+let hist = {};   // pro Note: n = Versuche (erster Versuch), w = davon falsch
+try { hist = JSON.parse(localStorage.getItem('noten.hist') || '{}'); } catch(e) {}
+const hkey = (c, d) => c + ':' + d;
+const weight = (c, d) => { const h = hist[hkey(c, d)]; return h ? 1 + 6 * h.w / (h.n + 1) : 2; };
+function record(right) {
+  const k = hkey(current.clefKey, current.d), h = hist[k] || (hist[k] = { n:0, w:0 });
+  h.n++; if (!right) h.w++;
+  try { localStorage.setItem('noten.hist', JSON.stringify(hist)); } catch(e) {}
+  renderWeak();
+}
+function renderWeak() {
+  const rows = Object.entries(hist).filter(([k, h]) => h.w > 0)
+    .sort((a, b) => b[1].w / b[1].n - a[1].w / a[1].n || b[1].w - a[1].w).slice(0, 4)
+    .map(([k, h]) => { const [c, d] = k.split(':'); return `${c === 'treble' ? 'Violin' : 'Bass'} ${NAMES[d % 7]}${Math.floor(d / 7)} · ${Math.round(100 * h.w / h.n)} % falsch`; });
+  $('weak').textContent = rows.length ? rows.join('  |  ') : 'Noch keine Fehler – die App merkt sich, was dir schwerfällt, und zeigt es öfter.';
+}
+
 function pick() {
   const mode = $('clef').value, rng = $('range').value;
   const clefKey = mode === 'both' ? (Math.random() < .5 ? 'treble' : 'bass') : mode;
   const [lo, hi] = CLEFS[clefKey].levels[+rng];
-  let d;
-  do { d = lo + Math.floor(Math.random() * (hi - lo + 1)); }
-  while (current && d === current.d && clefKey === current.clefKey);
-  return { clefKey, d };
+  const cand = [];
+  for (let d = lo; d <= hi; d++) if (!(current && d === current.d && clefKey === current.clefKey)) cand.push(d);
+  const ws = cand.map(d => weight(clefKey, d));
+  let x = Math.random() * ws.reduce((a, b) => a + b, 0), i = 0;
+  while (i < cand.length - 1 && (x -= ws[i]) > 0) i++;
+  return { clefKey, d: cand[i] };
 }
 
 function next() {
@@ -156,6 +187,7 @@ function beep(d) {
 function answer(n) {
   if (answered) return;
   const right = current.d % 7 === n;
+  if (!current.tried) { current.tried = true; record(right); }
   const btns = document.querySelectorAll('.keys button');
   st.total++;
   if (right) {
@@ -196,9 +228,11 @@ document.addEventListener('keydown', e => {
   const i = NAMES.indexOf(e.key.toUpperCase());
   if (i >= 0 && !e.ctrlKey && !e.metaKey) answer(i);
 });
+$('reset').onclick = () => { hist = {}; try { localStorage.removeItem('noten.hist'); } catch(e) {} renderWeak(); };
+if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
 $('staff').onclick = () => beep(current.d);
 ['clef','range','help'].forEach(id => $(id).onchange = next);
-render(); next();
+render(); renderWeak(); next();
 </script>
 </body>
 </html>
