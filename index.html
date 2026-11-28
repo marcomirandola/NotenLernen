@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Noten lernen</title>
+<style>
+  :root { --bg:#f6f4ef; --card:#fff; --ink:#1d1d1f; --muted:#6b6b70; --accent:#2f6fed; --ok:#1f9d55; --bad:#d64545; --line:#d9d6cd; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#18181b; --card:#232328; --ink:#f2f2f4; --muted:#9a9aa2; --accent:#6c9bff; --ok:#3ccf7a; --bad:#ff6b6b; --line:#3a3a42; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.4 system-ui,sans-serif; display:flex; justify-content:center; padding:16px; }
+  main { width:100%; max-width:560px; }
+  h1 { font-size:1.4rem; margin:0 0 12px; }
+  .card { background:var(--card); border-radius:14px; padding:16px; box-shadow:0 1px 4px rgba(0,0,0,.08); margin-bottom:12px; }
+  .opts { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px; }
+  select, button { font:inherit; color:inherit; }
+  select { padding:8px 10px; border-radius:8px; border:1px solid var(--line); background:var(--card); }
+  label.chk { display:flex; align-items:center; gap:6px; color:var(--muted); }
+  svg { width:100%; height:auto; display:block; }
+  svg .st { stroke:var(--ink); stroke-width:1.5; }
+  svg .nt { fill:var(--ink); }
+  svg.ok .nt { fill:var(--ok); } svg.bad .nt { fill:var(--bad); }
+  svg text { fill:var(--ink); }
+  .keys { display:grid; grid-template-columns:repeat(7,1fr); gap:8px; }
+  .keys button { padding:16px 0; font-size:1.3rem; font-weight:600; border-radius:10px; border:1px solid var(--line); background:var(--card); cursor:pointer; }
+  .keys button:active { transform:scale(.96); }
+  .keys button.right { background:var(--ok); color:#fff; border-color:var(--ok); }
+  .keys button.wrong { background:var(--bad); color:#fff; border-color:var(--bad); }
+  #msg { min-height:1.6em; text-align:center; font-weight:600; margin:10px 0 0; }
+  .stats { display:flex; justify-content:space-between; color:var(--muted); font-size:.9rem; }
+  .stats b { color:var(--ink); }
+  .hint { color:var(--muted); font-size:.85rem; text-align:center; margin-top:8px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>🎼 Noten lernen</h1>
+
+  <div class="opts">
+    <select id="clef" aria-label="Schlüssel">
+      <option value="treble">Violinschlüssel</option>
+      <option value="bass">Bassschlüssel</option>
+      <option value="both">Beide gemischt</option>
+    </select>
+    <select id="range" aria-label="Bereich">
+      <option value="staff">Nur im Notensystem</option>
+      <option value="ledger">Mit Hilfslinien</option>
+    </select>
+    <label class="chk"><input type="checkbox" id="sound" checked> Ton</label>
+  </div>
+
+  <div class="card">
+    <svg id="staff" viewBox="0 0 320 170" role="img" aria-label="Note im Notensystem"></svg>
+    <p id="msg"></p>
+  </div>
+
+  <div class="card">
+    <div class="keys" id="keys"></div>
+    <div class="hint">Tastatur: C D E F G A H · Deutsche Notennamen (H = B)</div>
+  </div>
+
+  <div class="card stats">
+    <span>Richtig: <b id="sCorrect">0</b>/<b id="sTotal">0</b></span>
+    <span>Serie: <b id="sStreak">0</b></span>
+    <span>Rekord: <b id="sBest">0</b></span>
+  </div>
+</main>
+
+<script>
+// Diatonischer Index: Oktave*7 + Stufe (C=0 … H=6). C4 = 28.
+const NAMES = ['C','D','E','F','G','A','H'];
+const SEMI  = [0,2,4,5,7,9,11];
+const CLEFS = {
+  treble: { bottom: 30, glyph: '𝄞', label: 'Violinschlüssel', staff:[30,40], ledger:[28,44] }, // E4–F5 / C4–C6
+  bass:   { bottom: 18, glyph: '𝄢', label: 'Bassschlüssel',   staff:[18,28], ledger:[16,30] }  // G2–A3 / E2–D4
+};
+const GAP = 16, TOP = 50, BOTTOM = TOP + 4*GAP, X = 190;
+
+const $ = id => document.getElementById(id);
+let current = null, answered = false;
+let st = { correct:0, total:0, streak:0, best:0 };
+try { st.best = +localStorage.getItem('noten.best') || 0; } catch(e) {}
+
+function el(name, attrs, text) {
+  const e = document.createElementNS('http://www.w3.org/2000/svg', name);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (text) e.textContent = text;
+  return e;
+}
+
+function draw(clefKey, d) {
+  const c = CLEFS[clefKey], svg = $('staff');
+  svg.innerHTML = ''; svg.setAttribute('class', '');
+  for (let i = 0; i < 5; i++)
+    svg.appendChild(el('line', { class:'st', x1:20, x2:300, y1:TOP+i*GAP, y2:TOP+i*GAP }));
+  svg.appendChild(el('line', { class:'st', x1:20, x2:20, y1:TOP, y2:BOTTOM }));
+  // Schlüssel
+  const big = clefKey === 'treble';
+  svg.appendChild(el('text', {
+    x:30, y: big ? BOTTOM + 14 : TOP + 50, 'font-size': big ? 110 : 80,
+    'font-family':'"Noto Music","Segoe UI Symbol","Apple Symbols","Bravura",serif'
+  }, c.glyph));
+  svg.appendChild(el('text', { x:160, y:162, 'font-size':11, 'text-anchor':'middle', style:'opacity:.5' }, c.label));
+  // Note
+  const off = d - c.bottom;                 // Halbschritte über der untersten Linie
+  const y = BOTTOM - off * GAP / 2;
+  const ledgerLine = o => svg.appendChild(el('line', { class:'st', x1:X-18, x2:X+18, y1:BOTTOM-o*GAP/2, y2:BOTTOM-o*GAP/2 }));
+  if (off <= -2) for (let o = -2; o >= off; o -= 2) ledgerLine(o);
+  if (off >= 10) for (let o = 10; o <= off; o += 2) ledgerLine(o);
+  svg.appendChild(el('ellipse', { class:'nt', cx:X, cy:y, rx:10, ry:7.5, transform:`rotate(-20 ${X} ${y})` }));
+  const up = off < 4;                        // Hals nach oben, wenn unter der Mittellinie
+  svg.appendChild(el('line', { class:'st nt', x1: up ? X+9 : X-9, x2: up ? X+9 : X-9, y1:y, y2: up ? y-48 : y+48, style:'fill:none;stroke:var(--ink)' }));
+}
+
+function pick() {
+  const mode = $('clef').value, rng = $('range').value;
+  const clefKey = mode === 'both' ? (Math.random() < .5 ? 'treble' : 'bass') : mode;
+  const [lo, hi] = CLEFS[clefKey][rng];
+  let d;
+  do { d = lo + Math.floor(Math.random() * (hi - lo + 1)); }
+  while (current && d === current.d && clefKey === current.clefKey);
+  return { clefKey, d };
+}
+
+function next() {
+  current = pick(); answered = false;
+  draw(current.clefKey, current.d);
+  $('msg').textContent = 'Welche Note ist das?';
+  document.querySelectorAll('.keys button').forEach(b => b.className = '');
+}
+
+function freq(d) {
+  const oct = Math.floor(d / 7), n = d % 7;
+  return 440 * Math.pow(2, (oct * 12 + SEMI[n] - (4 * 12 + 9)) / 12);
+}
+let ac;
+function beep(d) {
+  if (!$('sound').checked) return;
+  try {
+    ac = ac || new (window.AudioContext || window.webkitAudioContext)();
+    const o = ac.createOscillator(), g = ac.createGain();
+    o.type = 'triangle'; o.frequency.value = freq(d);
+    g.gain.setValueAtTime(.25, ac.currentTime);
+    g.gain.exponentialRampToValueAtTime(.001, ac.currentTime + .8);
+    o.connect(g).connect(ac.destination); o.start(); o.stop(ac.currentTime + .8);
+  } catch(e) {}
+}
+
+function answer(n) {
+  if (answered) return;
+  const right = current.d % 7 === n;
+  const btns = document.querySelectorAll('.keys button');
+  st.total++;
+  if (right) {
+    answered = true; st.correct++; st.streak++;
+    if (st.streak > st.best) { st.best = st.streak; try { localStorage.setItem('noten.best', st.best); } catch(e) {} }
+    btns[n].classList.add('right');
+    $('staff').setAttribute('class', 'ok');
+    $('msg').textContent = '✓ Richtig: ' + NAMES[n];
+    beep(current.d);
+    setTimeout(next, 900);
+  } else {
+    st.streak = 0;
+    btns[n].classList.add('wrong');
+    $('staff').setAttribute('class', 'bad');
+    $('msg').textContent = '✗ Das war ' + NAMES[n] + ' – nochmal versuchen';
+    setTimeout(() => { btns[n].className = ''; $('staff').setAttribute('class',''); $('msg').textContent = 'Welche Note ist das?'; }, 700);
+  }
+  render();
+}
+
+function render() {
+  $('sCorrect').textContent = st.correct; $('sTotal').textContent = st.total;
+  $('sStreak').textContent = st.streak;   $('sBest').textContent = st.best;
+}
+
+NAMES.forEach((n, i) => {
+  const b = document.createElement('button'); b.textContent = n;
+  b.onclick = () => answer(i); $('keys').appendChild(b);
+});
+document.addEventListener('keydown', e => {
+  const i = NAMES.indexOf(e.key.toUpperCase());
+  if (i >= 0 && !e.ctrlKey && !e.metaKey) answer(i);
+});
+['clef','range'].forEach(id => $(id).onchange = next);
+render(); next();
+</script>
+</body>
+</html>
