@@ -18,7 +18,7 @@
   select, button { font:inherit; color:inherit; }
   select { padding:8px 10px; border-radius:8px; border:1px solid var(--line); background:var(--card); }
   label.chk { display:flex; align-items:center; gap:6px; color:var(--muted); }
-  svg { width:100%; height:auto; display:block; }
+  svg { width:100%; height:auto; display:block; cursor:pointer; }
   svg .st { stroke:var(--ink); stroke-width:1.5; }
   svg .nt { fill:var(--ink); }
   svg.ok .nt { fill:var(--ok); } svg.bad .nt { fill:var(--bad); }
@@ -60,7 +60,7 @@
 
   <div class="card">
     <div class="keys" id="keys"></div>
-    <div class="hint">Tastatur: C D E F G A H · Deutsche Notennamen (H = B)</div>
+    <div class="hint">Tippe auf die Note, um sie nochmal zu hören. Tastatur: C D E F G A H · Deutsche Notennamen (H = B)</div>
   </div>
 
   <div class="card stats">
@@ -132,6 +132,7 @@ function next() {
   draw(current.clefKey, current.d);
   $('msg').textContent = 'Welche Note ist das?';
   document.querySelectorAll('.keys button').forEach(b => b.className = '');
+  beep(current.d);
 }
 
 function freq(d) {
@@ -143,6 +144,7 @@ function beep(d) {
   if (!$('sound').checked) return;
   try {
     ac = ac || new (window.AudioContext || window.webkitAudioContext)();
+    if (ac.state === 'suspended') ac.resume();
     const o = ac.createOscillator(), g = ac.createGain();
     o.type = 'triangle'; o.frequency.value = freq(d);
     g.gain.setValueAtTime(.25, ac.currentTime);
@@ -167,12 +169,15 @@ function answer(n) {
       $('msg').textContent = '🎉 Stufe geschafft – weiter zur nächsten!';
     }
     beep(current.d);
-    setTimeout(next, 900);
+    setTimeout(next, 1000);
   } else {
     st.streak = 0;
     btns[n].classList.add('wrong');
     $('staff').setAttribute('class', 'bad');
     $('msg').textContent = '✗ Das war ' + NAMES[n] + ' – nochmal versuchen';
+    let diff = (n - current.d % 7 + 7) % 7;   // gewählten Buchstaben in der Oktave nahe der Note spielen
+    if (diff > 3) diff -= 7;
+    beep(current.d + diff);
     setTimeout(() => { btns[n].className = ''; $('staff').setAttribute('class',''); $('msg').textContent = 'Welche Note ist das?'; }, 700);
   }
   render();
@@ -191,6 +196,7 @@ document.addEventListener('keydown', e => {
   const i = NAMES.indexOf(e.key.toUpperCase());
   if (i >= 0 && !e.ctrlKey && !e.metaKey) answer(i);
 });
+$('staff').onclick = () => beep(current.d);
 ['clef','range','help'].forEach(id => $(id).onchange = next);
 render(); next();
 </script>
