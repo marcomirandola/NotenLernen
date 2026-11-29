@@ -38,6 +38,11 @@
   #msg { min-height:1.6em; text-align:center; font-weight:600; margin:10px 0 0; }
   .stats { display:flex; justify-content:space-between; color:var(--muted); font-size:.9rem; }
   .stats b { color:var(--ink); }
+  .map { display:grid; grid-template-columns:repeat(13,1fr); gap:3px; margin:6px 0 10px; }
+  .map button { padding:6px 0; font-size:.68rem; font-weight:600; border:0; border-radius:5px; cursor:pointer; color:#1d1d1f; }
+  .map .l0 { background:var(--line); color:var(--muted); } .map .l1 { background:var(--bad); color:#fff; }
+  .map .l2 { background:#cd7f32; color:#fff; } .map .l3 { background:#aab4c0; } .map .l4 { background:#e6b422; }
+  .mlab { font-size:.8rem; color:var(--muted); }
   .hint { color:var(--muted); font-size:.85rem; text-align:center; margin-top:8px; }
 </style>
 </head>
@@ -71,8 +76,10 @@
   </div>
 
   <div class="card">
-    <div class="stats"><span>Deine Schwächen</span><button id="reset" style="border:0;background:none;color:var(--muted);text-decoration:underline;cursor:pointer">zurücksetzen</button></div>
-    <div id="weak" class="hint" style="text-align:left;margin-top:6px"></div>
+    <div class="stats"><span>Notenkarte</span><button id="reset" style="border:0;background:none;color:var(--muted);text-decoration:underline;cursor:pointer">zurücksetzen</button></div>
+    <div class="mlab" style="margin-top:6px">Violinschlüssel (C4–A5)</div><div class="map" id="mapTreble"></div>
+    <div class="mlab">Bassschlüssel (E2–C4)</div><div class="map" id="mapBass"></div>
+    <div id="cellinfo" class="hint" style="text-align:left;min-height:1.4em">Grau neu · rot unsicher · bronze sicher · silber schnell · gold sofort. Tippe auf eine Note für Details.</div>
   </div>
 
   <div class="card stats">
@@ -129,21 +136,43 @@ function draw(clefKey, d) {
   svg.appendChild(el('line', { class:'st nt', x1: up ? X+9 : X-9, x2: up ? X+9 : X-9, y1:y, y2: up ? y-48 : y+48, style:'fill:none;stroke:var(--ink)' }));
 }
 
-let hist = {};   // pro Note: n = Versuche (erster Versuch), w = davon falsch
+// pro Note: letzte Erstversuche als [richtig(1/0), Millisekunden]
+let hist = {};
 try { hist = JSON.parse(localStorage.getItem('noten.hist') || '{}'); } catch(e) {}
 const hkey = (c, d) => c + ':' + d;
-const weight = (c, d) => { const h = hist[hkey(c, d)]; return h ? 1 + 6 * h.w / (h.n + 1) : 2; };
-function record(right) {
-  const k = hkey(current.clefKey, current.d), h = hist[k] || (hist[k] = { n:0, w:0 });
-  h.n++; if (!right) h.w++;
-  try { localStorage.setItem('noten.hist', JSON.stringify(hist)); } catch(e) {}
-  renderWeak();
+const LEVELS = ['neu', 'unsicher', 'bronze', 'silber', 'gold'];
+function mastery(c, d) {
+  const h = hist[hkey(c, d)], last = ((h && h.last) || []).slice(-6);
+  if (last.length < 3) return { lvl:0, n:last.length };
+  const ok = last.filter(x => x[0]), acc = ok.length / last.length;
+  const ts = ok.map(x => x[1]).sort((a, b) => a - b), med = ts.length ? ts[Math.floor(ts.length / 2)] : 99999;
+  let lvl = 2;
+  if (acc < 0.7) lvl = 1;
+  else if (last.length >= 5 && acc === 1 && med <= 2500) lvl = 4;
+  else if (acc >= 0.8 && med <= 4000) lvl = 3;
+  return { lvl, acc, med, n:last.length };
 }
-function renderWeak() {
-  const rows = Object.entries(hist).filter(([k, h]) => h.w > 0)
-    .sort((a, b) => b[1].w / b[1].n - a[1].w / a[1].n || b[1].w - a[1].w).slice(0, 4)
-    .map(([k, h]) => { const [c, d] = k.split(':'); return `${c === 'treble' ? 'Violin' : 'Bass'} ${NAMES[d % 7]}${Math.floor(d / 7)} · ${Math.round(100 * h.w / h.n)} % falsch`; });
-  $('weak').textContent = rows.length ? rows.join('  |  ') : 'Noch keine Fehler – die App merkt sich, was dir schwerfällt, und zeigt es öfter.';
+const WEIGHT = [2.5, 5, 3, 1.5, 0.7];   // unsichere und langsame Noten kommen öfter
+const weight = (c, d) => WEIGHT[mastery(c, d).lvl];
+function record(right, ms) {
+  const k = hkey(current.clefKey, current.d), h = hist[k] || (hist[k] = { last:[] });
+  h.last = (h.last || []).concat([[right ? 1 : 0, Math.round(ms)]]).slice(-8);
+  try { localStorage.setItem('noten.hist', JSON.stringify(hist)); } catch(e) {}
+  renderMap();
+}
+function renderMap() {
+  for (const c of ['treble', 'bass']) {
+    const box = $(c === 'treble' ? 'mapTreble' : 'mapBass'); box.innerHTML = '';
+    const [lo, hi] = CLEFS[c].levels[2];
+    for (let d = lo; d <= hi; d++) {
+      const m = mastery(c, d), b = document.createElement('button');
+      b.className = 'l' + m.lvl; b.textContent = NAMES[d % 7] + Math.floor(d / 7);
+      b.onclick = () => $('cellinfo').textContent = m.n < 3
+        ? `${b.textContent}: noch zu wenig geübt (${m.n}/3 Versuche)`
+        : `${b.textContent}: ${LEVELS[m.lvl]} · ${Math.round(100 * m.acc)} % richtig · Ø ${m.med > 20000 ? '–' : (m.med / 1000).toFixed(1).replace('.', ',') + ' s'}`;
+      box.appendChild(b);
+    }
+  }
 }
 
 function pick() {
@@ -159,7 +188,7 @@ function pick() {
 }
 
 function next() {
-  current = pick(); answered = false;
+  current = pick(); answered = false; current.t0 = performance.now();
   draw(current.clefKey, current.d);
   $('msg').textContent = 'Welche Note ist das?';
   document.querySelectorAll('.keys button').forEach(b => b.className = '');
@@ -187,7 +216,7 @@ function beep(d) {
 function answer(n) {
   if (answered) return;
   const right = current.d % 7 === n;
-  if (!current.tried) { current.tried = true; record(right); }
+  if (!current.tried) { current.tried = true; record(right, Math.min(10000, performance.now() - current.t0)); }
   const btns = document.querySelectorAll('.keys button');
   st.total++;
   if (right) {
@@ -228,11 +257,11 @@ document.addEventListener('keydown', e => {
   const i = NAMES.indexOf(e.key.toUpperCase());
   if (i >= 0 && !e.ctrlKey && !e.metaKey) answer(i);
 });
-$('reset').onclick = () => { hist = {}; try { localStorage.removeItem('noten.hist'); } catch(e) {} renderWeak(); };
+$('reset').onclick = () => { hist = {}; try { localStorage.removeItem('noten.hist'); } catch(e) {} renderMap(); };
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
 $('staff').onclick = () => beep(current.d);
 ['clef','range','help'].forEach(id => $(id).onchange = next);
-render(); renderWeak(); next();
+render(); renderMap(); next();
 </script>
 </body>
 </html>
